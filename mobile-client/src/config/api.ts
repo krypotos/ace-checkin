@@ -1,44 +1,35 @@
 // API Configuration
-// Change this to your server URL when deploying
+// Environment variables are set via app.config.ts at build time
 
-// For local development:
-// - Android Emulator: use 10.0.2.2 (maps to host localhost)
-// - iOS Simulator: use localhost
-// - Real device: use your computer's local IP (e.g., 192.168.1.x)
-
+import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 
-// =============================================================
-// PRODUCTION CONFIGURATION
-// Update these values when deploying to your DigitalOcean droplet
-// =============================================================
-const PRODUCTION_URL = 'https://YOUR_DROPLET_IP_HERE';
-const PRODUCTION_API_KEY = 'YOUR_API_KEY_HERE';
-
-// Development API key (empty string skips auth in dev mode)
-const DEV_API_KEY = '';
+// Get config from Expo's extra config (set via environment variables)
+const extra = Constants.expoConfig?.extra ?? {};
 
 const getBaseUrl = (): string => {
+  // If API_URL is set in environment, use it
+  if (extra.apiUrl && extra.apiUrl !== 'http://localhost:8000') {
+    return extra.apiUrl;
+  }
+
+  // Development fallbacks
   if (__DEV__) {
-    // Development mode
     if (Platform.OS === 'android') {
       // Android emulator uses 10.0.2.2 to reach host machine
-      // return 'http://10.0.2.2:8000';
+      // For real device, use your computer's local IP
       return 'http://192.168.68.105:8000';
     }
     // iOS simulator and web can use localhost
     return 'http://localhost:8000';
   }
 
-  // Production - your DigitalOcean droplet
-  return PRODUCTION_URL;
+  // Production fallback (should be set via API_URL env var)
+  return extra.apiUrl || 'http://localhost:8000';
 };
 
 const getApiKey = (): string => {
-  if (__DEV__) {
-    return DEV_API_KEY;
-  }
-  return PRODUCTION_API_KEY;
+  return extra.apiKey || '';
 };
 
 export const API_CONFIG = {
@@ -52,6 +43,13 @@ export const API_CONFIG = {
     memberSummary: (id: number) => `/api/member/${id}/summary`,
   },
 };
+
+// Debug: Log config at startup (remove in production)
+console.log('[API Config]', {
+  baseUrl: API_CONFIG.baseUrl,
+  apiKeySet: !!API_CONFIG.apiKey,
+  extraConfig: extra,
+});
 
 // Helper to build full URL
 export const apiUrl = (path: string): string => {
