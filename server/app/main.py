@@ -1,20 +1,38 @@
 """FastAPI application main entry point"""
-from fastapi import Depends, FastAPI, HTTPException, status
+from datetime import UTC, datetime, time, timedelta
+from decimal import Decimal
+from zoneinfo import ZoneInfo
+
+from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
 
-from app.auth import verify_api_key
+from app.auth import (
+    SESSION_COOKIE_NAME,
+    auth_disabled,
+    check_password,
+    create_session_token,
+    verify_access,
+    verify_session_token,
+    web_login_configured,
+)
 from app.config import settings
 from app.database import get_session
 from app.models import EntryLog, Member, PaymentLog
 from app.schemas import (
     EntryCheckIn,
     EntryResponse,
+    LoginRequest,
     MemberCreate,
     MemberResponse,
     PaymentCheckIn,
     PaymentResponse,
+    TodayEntry,
+    TodayPayment,
+    TodayResponse,
+    VoidResponse,
 )
+from app.text import normalize_for_search
 
 # Create FastAPI app
 app = FastAPI(
@@ -23,11 +41,13 @@ app = FastAPI(
     version="2.1.0",
 )
 
-# Add CORS middleware - configured for mobile app access
+# Add CORS middleware - configured for mobile app access.
+# Credentials are not allowed cross-origin: the web client is served from the same origin
+# and authenticates with a session cookie, the mobile app uses the X-API-Key header.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],  # Configure for production
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -39,6 +59,50 @@ async def health_check():
     return {"status": "healthy", "environment": settings.environment}
 
 
+# ==================== Web Client Auth ====================
+
+
+@app.post("/api/auth/login", tags=["Auth"])
+async def login(credentials: LoginRequest, response: Response):
+    """Log in the web client with the shared front-desk password and set a session cookie"""
+    if auth_disabled():
+        return {"authenticated": True}
+    if not web_login_configured():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Web login is not configured (WEB_PASSWORD and SESSION_SECRET required)",
+        )
+    if not check_password(credentials.password):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid password")
+
+    response.set_cookie(
+        SESSION_COOKIE_NAME,
+        create_session_token(),
+        max_age=settings.session_max_age_days * 24 * 3600,
+        httponly=True,
+        secure=settings.environment == "production",
+        samesite="strict",
+        path="/api",
+    )
+    return {"authenticated": True}
+
+
+@app.post("/api/auth/logout", tags=["Auth"])
+async def logout(response: Response):
+    """Clear the web client session cookie"""
+    response.delete_cookie(SESSION_COOKIE_NAME, path="/api")
+    return {"authenticated": False}
+
+
+@app.get("/api/auth/me", tags=["Auth"])
+async def auth_status(request: Request):
+    """Tell the web client whether its session is valid, without returning 401"""
+    authenticated = auth_disabled() or verify_session_token(
+        request.cookies.get(SESSION_COOKIE_NAME)
+    )
+    return {"authenticated": authenticated}
+
+
 # ==================== Member Management ====================
 
 
@@ -46,7 +110,7 @@ async def health_check():
 async def create_member(
     member: MemberCreate,
     session: Session = Depends(get_session),
-    _: str = Depends(verify_api_key),
+    _: str = Depends(verify_access),
 ):
     """Create a new member"""
     db_member = Member(**member.model_dump())
@@ -60,7 +124,7 @@ async def create_member(
 async def get_member(
     member_id: int,
     session: Session = Depends(get_session),
-    _: str = Depends(verify_api_key),
+    _: str = Depends(verify_access),
 ):
     """
     Get member details by ID
@@ -78,14 +142,30 @@ async def get_member(
 
 @app.get("/api/members", response_model=list[MemberResponse], tags=["Members"])
 async def list_members(
+    q: str | None = None,
     skip: int = 0,
     limit: int = 100,
     session: Session = Depends(get_session),
-    _: str = Depends(verify_api_key),
+    _: str = Depends(verify_access),
 ):
-    """List all members with pagination"""
-    members = session.query(Member).offset(skip).limit(limit).all()
-    return members
+    """
+    List members with pagination, optionally filtered by a search query.
+
+    `q` matches a member ID exactly when it is a number, otherwise every word must appear
+    in the name. Matching ignores case and accents ("γιωργος" finds "Γιώργος").
+    """
+    query = session.query(Member)
+    if q and q.strip():
+        term = q.strip()
+        if term.isdigit():
+            query = query.filter(Member.id == int(term))
+        else:
+            for word in normalize_for_search(term).split():
+                query = query.filter(Member.name_search.contains(word, autoescape=True))
+        query = query.order_by(Member.name)
+    else:
+        query = query.order_by(Member.id)
+    return query.offset(skip).limit(limit).all()
 
 
 # ==================== Entry Management ====================
@@ -95,7 +175,7 @@ async def list_members(
 async def log_entry(
     entry: EntryCheckIn,
     session: Session = Depends(get_session),
-    _: str = Depends(verify_api_key),
+    _: str = Depends(verify_access),
 ):
     """
     Log a member entry to the court
@@ -131,13 +211,35 @@ async def log_entry(
     )
 
 
+@app.post("/api/entry/{entry_id}/void", response_model=VoidResponse, tags=["Entry"])
+async def void_entry(
+    entry_id: int,
+    session: Session = Depends(get_session),
+    _: str = Depends(verify_access),
+):
+    """Undo an entry logged by mistake. The record is kept but excluded from all results."""
+    entry = session.query(EntryLog).filter(EntryLog.id == entry_id).first()
+    if not entry:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"Entry with ID {entry_id} not found"
+        )
+    if entry.voided_at is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=f"Entry {entry_id} is already voided"
+        )
+    entry.voided_at = datetime.utcnow()
+    session.commit()
+    session.refresh(entry)
+    return VoidResponse(id=entry.id, voided_at=entry.voided_at, message=f"Entry {entry_id} voided")
+
+
 @app.get("/api/entries/{member_id}", tags=["Entry"])
 async def get_member_entries(
     member_id: int,
     skip: int = 0,
     limit: int = 100,
     session: Session = Depends(get_session),
-    _: str = Depends(verify_api_key),
+    _: str = Depends(verify_access),
 ):
     """Get entry history for a member"""
     member = session.query(Member).filter(Member.id == member_id).first()
@@ -148,7 +250,7 @@ async def get_member_entries(
 
     entries = (
         session.query(EntryLog)
-        .filter(EntryLog.member_id == member_id)
+        .filter(EntryLog.member_id == member_id, EntryLog.voided_at.is_(None))
         .order_by(EntryLog.timestamp.desc())
         .offset(skip)
         .limit(limit)
@@ -169,7 +271,7 @@ async def get_member_entries(
 async def log_payment(
     payment: PaymentCheckIn,
     session: Session = Depends(get_session),
-    _: str = Depends(verify_api_key),
+    _: str = Depends(verify_access),
 ):
     """
     Log a member payment
@@ -211,7 +313,33 @@ async def log_payment(
         amount=payment_log.amount,
         timestamp=payment_log.timestamp,
         notes=payment_log.notes,
-        message=f"Payment of ${payment_log.amount:.2f} logged for {member.name}",
+        message=f"Payment of €{payment_log.amount:.2f} logged for {member.name}",
+    )
+
+
+@app.post("/api/payment/{payment_id}/void", response_model=VoidResponse, tags=["Payment"])
+async def void_payment(
+    payment_id: int,
+    session: Session = Depends(get_session),
+    _: str = Depends(verify_access),
+):
+    """Undo a payment logged by mistake. The record is kept but excluded from all results."""
+    payment = session.query(PaymentLog).filter(PaymentLog.id == payment_id).first()
+    if not payment:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Payment with ID {payment_id} not found",
+        )
+    if payment.voided_at is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Payment {payment_id} is already voided",
+        )
+    payment.voided_at = datetime.utcnow()
+    session.commit()
+    session.refresh(payment)
+    return VoidResponse(
+        id=payment.id, voided_at=payment.voided_at, message=f"Payment {payment_id} voided"
     )
 
 
@@ -221,7 +349,7 @@ async def get_member_payments(
     skip: int = 0,
     limit: int = 100,
     session: Session = Depends(get_session),
-    _: str = Depends(verify_api_key),
+    _: str = Depends(verify_access),
 ):
     """Get payment history for a member"""
     member = session.query(Member).filter(Member.id == member_id).first()
@@ -232,7 +360,7 @@ async def get_member_payments(
 
     payments = (
         session.query(PaymentLog)
-        .filter(PaymentLog.member_id == member_id)
+        .filter(PaymentLog.member_id == member_id, PaymentLog.voided_at.is_(None))
         .order_by(PaymentLog.timestamp.desc())
         .offset(skip)
         .limit(limit)
@@ -266,7 +394,7 @@ async def get_member_payments(
 async def get_member_summary(
     member_id: int,
     session: Session = Depends(get_session),
-    _: str = Depends(verify_api_key),
+    _: str = Depends(verify_access),
 ):
     """
     Get complete summary for a member - entries and payments
@@ -279,8 +407,16 @@ async def get_member_summary(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"Member with ID {member_id} not found"
         )
 
-    entries = session.query(EntryLog).filter(EntryLog.member_id == member_id).all()
-    payments = session.query(PaymentLog).filter(PaymentLog.member_id == member_id).all()
+    entries = (
+        session.query(EntryLog)
+        .filter(EntryLog.member_id == member_id, EntryLog.voided_at.is_(None))
+        .all()
+    )
+    payments = (
+        session.query(PaymentLog)
+        .filter(PaymentLog.member_id == member_id, PaymentLog.voided_at.is_(None))
+        .all()
+    )
 
     total_amount = sum(p.amount for p in payments)
     last_entry = max((e.timestamp for e in entries), default=None)
@@ -302,3 +438,83 @@ async def get_member_summary(
             "last_payment": last_payment,
         },
     }
+
+
+# ==================== Today ====================
+
+
+def club_day_bounds_utc(now_utc: datetime | None = None) -> tuple[datetime, datetime, str]:
+    """
+    Return the start and end of the current club-local day as naive UTC datetimes
+    (matching how timestamps are stored), plus the local date in ISO format.
+    """
+    tz = ZoneInfo(settings.club_timezone)
+    now_utc = now_utc or datetime.now(UTC)
+    local_date = now_utc.astimezone(tz).date()
+    start_local = datetime.combine(local_date, time.min, tzinfo=tz)
+    end_local = datetime.combine(local_date + timedelta(days=1), time.min, tzinfo=tz)
+
+    def to_naive_utc(dt: datetime) -> datetime:
+        return dt.astimezone(UTC).replace(tzinfo=None)
+
+    return to_naive_utc(start_local), to_naive_utc(end_local), local_date.isoformat()
+
+
+@app.get("/api/today", response_model=TodayResponse, tags=["Summary"])
+async def get_today(
+    session: Session = Depends(get_session),
+    _: str = Depends(verify_access),
+):
+    """
+    Entries and payments logged today in the club's timezone, newest first.
+
+    Voided records are excluded. Used by the web client's front-desk panel.
+    """
+    start, end, local_date = club_day_bounds_utc()
+
+    entry_rows = (
+        session.query(EntryLog, Member.name)
+        .join(Member, Member.id == EntryLog.member_id)
+        .filter(
+            EntryLog.timestamp >= start,
+            EntryLog.timestamp < end,
+            EntryLog.voided_at.is_(None),
+        )
+        .order_by(EntryLog.timestamp.desc())
+        .all()
+    )
+    payment_rows = (
+        session.query(PaymentLog, Member.name)
+        .join(Member, Member.id == PaymentLog.member_id)
+        .filter(
+            PaymentLog.timestamp >= start,
+            PaymentLog.timestamp < end,
+            PaymentLog.voided_at.is_(None),
+        )
+        .order_by(PaymentLog.timestamp.desc())
+        .all()
+    )
+
+    entries = [
+        TodayEntry(
+            id=e.id, member_id=e.member_id, member_name=name, timestamp=e.timestamp, notes=e.notes
+        )
+        for e, name in entry_rows
+    ]
+    payments = [
+        TodayPayment(
+            id=p.id,
+            member_id=p.member_id,
+            member_name=name,
+            amount=p.amount,
+            timestamp=p.timestamp,
+            notes=p.notes,
+        )
+        for p, name in payment_rows
+    ]
+    return TodayResponse(
+        date=local_date,
+        entries=entries,
+        payments=payments,
+        total_amount=sum((p.amount for p in payments), Decimal("0.00")),
+    )

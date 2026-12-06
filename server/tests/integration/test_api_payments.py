@@ -25,7 +25,7 @@ class TestPaymentEndpoints:
         assert data["member_name"] == sample_member.name
         assert data["amount"] == "25.50"  # Decimal serialized as string
         assert data["notes"] == "Court fee"
-        assert "$25.50" in data["message"]
+        assert "€25.50" in data["message"]
         assert "id" in data
         assert "timestamp" in data
 

@@ -31,6 +31,8 @@ services:
       DATABASE_URL: postgresql://${DB_USER:-ace_user}:${DB_PASSWORD}@db:5432/${DB_NAME:-ace_checkin}
       ENVIRONMENT: production
       API_KEY: ${API_KEY}
+      WEB_PASSWORD: ${WEB_PASSWORD}
+      SESSION_SECRET: ${SESSION_SECRET}
     # App not exposed externally - nginx handles external traffic
     expose:
       - "8000"

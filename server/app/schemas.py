@@ -70,7 +70,7 @@ class PaymentCheckIn(BaseModel):
         ...,
         gt=0,
         le=1000,
-        description="Payment amount in dollars (0.01 to 1000.00, max 2 decimal places)",
+        description="Payment amount in euros (0.01 to 1000.00, max 2 decimal places)",
     )
     notes: str | None = Field(None, max_length=255, description="Optional payment notes")
 
@@ -98,13 +98,57 @@ class PaymentResponse(BaseModel):
     id: int
     member_id: int
     member_name: str
-    amount: Decimal  # Amount in dollars
+    amount: Decimal  # Amount in euros
     timestamp: datetime
     notes: str | None = None
     message: str  # Human-readable confirmation message
 
     class Config:
         from_attributes = True
+
+
+class VoidResponse(BaseModel):
+    """Schema for the response after voiding an entry or payment"""
+
+    id: int
+    voided_at: datetime
+    message: str
+
+
+# ==================== Today Schemas ====================
+
+
+class TodayEntry(BaseModel):
+    id: int
+    member_id: int
+    member_name: str
+    timestamp: datetime
+    notes: str | None = None
+
+
+class TodayPayment(BaseModel):
+    id: int
+    member_id: int
+    member_name: str
+    amount: Decimal
+    timestamp: datetime
+    notes: str | None = None
+
+
+class TodayResponse(BaseModel):
+    """Non-voided entries and payments logged today (club local time), newest first"""
+
+    date: str  # ISO date in club timezone
+    entries: list[TodayEntry]
+    payments: list[TodayPayment]
+    total_amount: Decimal
+
+
+# ==================== Auth Schemas ====================
+
+
+class LoginRequest(BaseModel):
+    password: str = Field(..., min_length=1, max_length=255)
 
 
 # ==================== Error Schemas ====================
