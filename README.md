@@ -12,6 +12,7 @@ ace-checkin/
 │   ├── nginx/       # Nginx configuration
 │   └── ...
 ├── mobile-client/   # React Native (Expo) mobile app
+├── web-client/      # React + Vite front-desk web app
 └── README.md
 ```
 
@@ -42,6 +43,17 @@ React Native mobile app with Expo for scanning member barcodes and logging entri
 
 📖 See [`mobile-client/README.md`](mobile-client/README.md) for mobile app documentation.
 
+### Web Client
+
+Front-desk web app (Greek UI) for staff to search members and log presence and payments from a laptop.
+
+**Tech Stack:**
+- React
+- Vite
+- TypeScript
+
+📖 See [`web-client/README.md`](web-client/README.md) for web app documentation.
+
 ## Quick Start
 
 ### Backend
@@ -52,6 +64,16 @@ docker-compose up
 ```
 
 API available at: http://localhost:8000
+
+### Web App
+
+```bash
+cd web-client
+npm install
+npm run dev
+```
+
+Web app available at: http://localhost:5173
 
 ### Mobile App
 
