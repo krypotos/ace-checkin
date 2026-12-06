@@ -127,3 +127,164 @@ input:focus,
   flex: 1;
   padding: 1.5rem;
 }
+
+h2 {
+  margin: 0;
+  font-size: 1.4rem;
+}
+
+.workspace {
+  max-width: 720px;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.grow {
+  flex: 1;
+}
+
+.hint {
+  margin: 0;
+  font-size: 0.85rem;
+}
+
+.search {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.search-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.75rem;
+}
+
+.search input {
+  font-size: 1.25rem;
+  padding: 0.85rem 1rem;
+}
+
+.results {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.result {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.75rem 1rem;
+  cursor: pointer;
+  border-bottom: 1px solid var(--border);
+}
+
+.result:last-child {
+  border-bottom: none;
+}
+
+.result.highlighted {
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+}
+
+.result-name {
+  font-weight: 500;
+}
+
+.empty {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+
+.stack,
+.member-card,
+.card-form {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.button.large {
+  padding: 0.85rem 1.5rem;
+  font-size: 1.1rem;
+}
+
+.button.small {
+  padding: 0.3rem 0.7rem;
+  font-size: 0.9rem;
+}
+
+.link {
+  align-self: flex-start;
+  font: inherit;
+  font-size: 0.95rem;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+input[aria-invalid='true'] {
+  border-color: var(--danger);
+}
+
+.notice {
+  margin: 0;
+  padding: 0.75rem 1rem;
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.warning {
+  padding: 0.75rem 1rem;
+  border-radius: var(--radius);
+  background: #fff6e0;
+  border: 1px solid #f0d58a;
+}
+
+.warning p {
+  margin: 0 0 0.5rem;
+}
+
+.warning ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.warning li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+}
+
+@media (max-width: 600px) {
+  .content {
+    padding: 1rem;
+  }
+
+  .search-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}

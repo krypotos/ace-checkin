@@ -11,8 +11,8 @@ class MemberBase(BaseModel):
     """Base member schema"""
 
     name: str = Field(..., min_length=1, max_length=255)
-    email: str | None = None
-    phone: str | None = None
+    email: str | None = Field(None, max_length=255)
+    phone: str | None = Field(None, max_length=20)  # matches the members.phone column
 
 
 class MemberCreate(MemberBase):

@@ -46,6 +46,11 @@ class TestMemberEndpoints:
 
         assert response.status_code == 422
 
+    def test_create_member_phone_too_long(self, client: TestClient):
+        """Phone longer than the database column is rejected with 422, not a server error."""
+        response = client.post("/api/members", json={"name": "A", "phone": "1" * 21})
+        assert response.status_code == 422
+
     def test_get_member_success(self, client: TestClient, sample_member: Member):
         """Test successful member retrieval."""
         response = client.get(f"/api/members/{sample_member.id}")
