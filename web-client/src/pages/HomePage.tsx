@@ -3,7 +3,9 @@ import type { Member } from '../api/types';
 import AddMemberForm from '../components/AddMemberForm';
 import MemberCard, { type CardResult } from '../components/MemberCard';
 import MemberSearch from '../components/MemberSearch';
+import TodayPanel from '../components/TodayPanel';
 import { formatEuro, formatTime } from '../format';
+import { useToday } from '../hooks/useToday';
 import { t } from '../strings';
 
 interface Props {
@@ -23,6 +25,7 @@ function resultNotice({ member, entry, payment }: CardResult): string {
 export default function HomePage({ onLogout }: Props) {
   const [view, setView] = useState<View>({ kind: 'search' });
   const [notice, setNotice] = useState<string | null>(null);
+  const today = useToday();
 
   const backToSearch = useCallback(() => setView({ kind: 'search' }), []);
 
@@ -39,7 +42,7 @@ export default function HomePage({ onLogout }: Props) {
           {t.home.logout}
         </button>
       </header>
-      <main className="content">
+      <main className="content home-grid">
         <div className="workspace">
           {notice && (
             <p className="notice" role="status">
@@ -49,6 +52,7 @@ export default function HomePage({ onLogout }: Props) {
 
           {view.kind === 'search' && (
             <MemberSearch
+              checkedIn={today.checkedIn}
               onSelect={selectMember}
               onAddNew={(name) => {
                 setNotice(null);
@@ -61,10 +65,12 @@ export default function HomePage({ onLogout }: Props) {
             <MemberCard
               key={view.member.id}
               member={view.member}
+              checkedInAt={today.checkedIn.get(view.member.id)}
               onCancel={backToSearch}
               onDone={(result) => {
                 setNotice(resultNotice(result));
                 setView({ kind: 'search' });
+                today.refresh();
               }}
             />
           )}
@@ -81,6 +87,7 @@ export default function HomePage({ onLogout }: Props) {
             />
           )}
         </div>
+        <TodayPanel data={today.data} error={today.error} onChanged={today.refresh} />
       </main>
     </div>
   );

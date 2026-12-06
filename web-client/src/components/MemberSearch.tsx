@@ -2,16 +2,19 @@ import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { api } from '../api/client';
 import type { Member } from '../api/types';
 import { errorMessage } from '../errors';
+import { formatTime } from '../format';
 import { t } from '../strings';
 
 const DEBOUNCE_MS = 250;
 
 interface Props {
+  /** member id -> latest check-in timestamp today */
+  checkedIn: Map<number, string>;
   onSelect: (member: Member) => void;
   onAddNew: (name: string) => void;
 }
 
-export default function MemberSearch({ onSelect, onAddNew }: Props) {
+export default function MemberSearch({ checkedIn, onSelect, onAddNew }: Props) {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<Member[]>([]);
   // The query the current results belong to; differs from `query` while a search is pending
@@ -121,7 +124,14 @@ export default function MemberSearch({ onSelect, onAddNew }: Props) {
               onMouseEnter={() => setHighlighted(index)}
               onClick={() => onSelect(member)}
             >
-              <span className="result-name">{member.name}</span>
+              <span className="result-name">
+                {member.name}
+                {checkedIn.has(member.id) && (
+                  <span className="badge">
+                    {t.today.checkedInBadge(formatTime(checkedIn.get(member.id)!))}
+                  </span>
+                )}
+              </span>
               <span className="muted">
                 #{member.id}
                 {member.phone ? ` · ${member.phone}` : ''}

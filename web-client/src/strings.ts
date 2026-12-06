@@ -50,6 +50,21 @@ export const t = {
     memberCreated: (name: string) => `Προστέθηκε νέο μέλος: ${name}`,
   },
 
+  today: {
+    title: 'Σήμερα',
+    entries: 'Παρουσίες',
+    payments: 'Πληρωμές',
+    entryCount: (n: number) => (n === 1 ? '1 παρουσία' : `${n} παρουσίες`),
+    noEntries: 'Καμία παρουσία ακόμα',
+    noPayments: 'Καμία πληρωμή ακόμα',
+    undo: 'Αναίρεση',
+    confirmUndo: 'Σίγουρα;',
+    undoEntry: (name: string) => `Αναίρεση παρουσίας: ${name}`,
+    undoPayment: (name: string, amount: string) => `Αναίρεση πληρωμής: ${name} ${amount}`,
+    checkedInBadge: (time: string) => `✓ σήμερα ${time}`,
+    alreadyCheckedIn: (time: string) => `Έχει ήδη καταχωρηθεί παρουσία σήμερα στις ${time}.`,
+  },
+
   addMember: {
     title: 'Νέο μέλος',
     name: 'Ονοματεπώνυμο',

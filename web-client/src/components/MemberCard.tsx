@@ -3,7 +3,7 @@ import { api } from '../api/client';
 import type { EntryResponse, Member, PaymentResponse } from '../api/types';
 import { parseAmount } from '../amount';
 import { errorMessage } from '../errors';
-import { formatEuro } from '../format';
+import { formatEuro, formatTime } from '../format';
 import { t } from '../strings';
 
 export interface CardResult {
@@ -14,13 +14,15 @@ export interface CardResult {
 
 interface Props {
   member: Member;
+  /** Timestamp of the member's latest check-in today, if any */
+  checkedInAt?: string;
   onDone: (result: CardResult) => void;
   onCancel: () => void;
 }
 
 type Action = 'entry' | 'payment' | 'both';
 
-export default function MemberCard({ member, onDone, onCancel }: Props) {
+export default function MemberCard({ member, checkedInAt, onDone, onCancel }: Props) {
   const [amountInput, setAmountInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -95,6 +97,10 @@ export default function MemberCard({ member, onDone, onCancel }: Props) {
           {member.email ? ` · ${member.email}` : ''}
         </p>
       </header>
+
+      {checkedInAt && !savedEntry && (
+        <p className="warning">{t.today.alreadyCheckedIn(formatTime(checkedInAt))}</p>
+      )}
 
       <form onSubmit={submit} className="card-form">
         <label className="field">

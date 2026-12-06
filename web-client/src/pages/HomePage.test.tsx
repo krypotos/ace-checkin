@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../api/client';
-import type { Member } from '../api/types';
+import type { Member, TodayResponse } from '../api/types';
 import HomePage from './HomePage';
 
 const { api } = vi.hoisted(() => ({
@@ -12,6 +12,9 @@ const { api } = vi.hoisted(() => ({
     createMember: vi.fn(),
     checkIn: vi.fn(),
     recordPayment: vi.fn(),
+    today: vi.fn(),
+    voidEntry: vi.fn(),
+    voidPayment: vi.fn(),
   },
 }));
 vi.mock('../api/client', async (importOriginal) => ({
@@ -40,8 +43,29 @@ const paymentFor = (member: Member, amount: string) => ({ ...entryFor(member), i
 
 const searchInput = () => screen.getByRole('searchbox');
 
+const emptyToday: TodayResponse = { date: '2026-12-06', entries: [], payments: [], total_amount: '0.00' };
+const busyToday: TodayResponse = {
+  date: '2026-12-06',
+  entries: [
+    { id: 11, member_id: 42, member_name: giorgos.name, timestamp: '2026-12-06T09:30:00', notes: null },
+  ],
+  payments: [
+    {
+      id: 21,
+      member_id: 42,
+      member_name: giorgos.name,
+      timestamp: '2026-12-06T09:31:00',
+      notes: null,
+      amount: '12.00',
+    },
+  ],
+  total_amount: '12.00',
+};
+const todayPanel = () => screen.getByRole('complementary', { name: 'Σήμερα' });
+
 beforeEach(() => {
   vi.resetAllMocks();
+  api.today.mockResolvedValue(emptyToday);
   api.searchMembers.mockImplementation(async (q: string) =>
     [giorgos, maria].filter((m) => m.name.toLowerCase().includes(q.toLowerCase()) || String(m.id) === q),
   );
@@ -210,5 +234,104 @@ describe('adding a member', () => {
 
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Μη έγκυρα στοιχεία'));
     expect(screen.getByLabelText('Ονοματεπώνυμο')).toHaveValue('Κώστας');
+  });
+});
+
+describe('today panel', () => {
+  it('lists today\'s entries and payments with the total', async () => {
+    api.today.mockResolvedValue(busyToday);
+    render(<HomePage onLogout={() => {}} />);
+
+    const panel = todayPanel();
+    expect(await within(panel).findByText('1 παρουσία')).toBeInTheDocument();
+    expect(within(panel).getAllByText(giorgos.name)).toHaveLength(2);
+    expect(within(panel).getByText('11:30')).toBeInTheDocument(); // 09:30 UTC in Athens
+    expect(within(panel).getAllByText(/12,00\s€/)).toHaveLength(2); // payment row and total
+  });
+
+  it('refreshes after a check-in', async () => {
+    const user = userEvent.setup();
+    api.checkIn.mockResolvedValue(entryFor(giorgos));
+    render(<HomePage onLogout={() => {}} />);
+    await waitFor(() => expect(api.today).toHaveBeenCalledTimes(1));
+
+    api.today.mockResolvedValue(busyToday);
+    await user.type(searchInput(), '42{Enter}');
+    await user.click(await screen.findByRole('button', { name: 'Καταχώρηση παρουσίας' }));
+
+    await waitFor(() => expect(api.today).toHaveBeenCalledTimes(2));
+    expect(await within(todayPanel()).findByText('1 παρουσία')).toBeInTheDocument();
+  });
+
+  it('undoes an entry after a confirming second click', async () => {
+    const user = userEvent.setup();
+    api.today.mockResolvedValue(busyToday);
+    api.voidEntry.mockResolvedValue({ id: 11, voided_at: '2026-12-06T10:00:00', message: '' });
+    render(<HomePage onLogout={() => {}} />);
+
+    const panel = todayPanel();
+    const entryUndo = await within(panel).findByRole('button', {
+      name: `Αναίρεση παρουσίας: ${giorgos.name}`,
+    });
+    await user.click(entryUndo);
+    expect(api.voidEntry).not.toHaveBeenCalled();
+
+    api.today.mockResolvedValue(emptyToday);
+    await user.click(within(panel).getByRole('button', { name: 'Σίγουρα;' }));
+
+    expect(api.voidEntry).toHaveBeenCalledWith(11);
+    expect(api.voidPayment).not.toHaveBeenCalled();
+    expect(await within(panel).findByText('Καμία παρουσία ακόμα')).toBeInTheDocument();
+  });
+
+  it('undoes a payment', async () => {
+    const user = userEvent.setup();
+    api.today.mockResolvedValue(busyToday);
+    api.voidPayment.mockResolvedValue({ id: 21, voided_at: '2026-12-06T10:00:00', message: '' });
+    render(<HomePage onLogout={() => {}} />);
+
+    const panel = todayPanel();
+    const paymentUndo = await within(panel).findByRole('button', {
+      name: /^Αναίρεση πληρωμής: Γιώργος Παπαδόπουλος 12,00\s€$/,
+    });
+    await user.click(paymentUndo);
+    await user.click(within(panel).getByRole('button', { name: 'Σίγουρα;' }));
+
+    expect(api.voidPayment).toHaveBeenCalledWith(21);
+  });
+
+  it('treats an already-undone record as success', async () => {
+    const user = userEvent.setup();
+    api.today.mockResolvedValue(busyToday);
+    api.voidEntry.mockRejectedValue(new ApiError('already voided', 409));
+    render(<HomePage onLogout={() => {}} />);
+
+    const panel = todayPanel();
+    const entryUndo = await within(panel).findByRole('button', { name: /^Αναίρεση παρουσίας/ });
+    await user.click(entryUndo);
+    await user.click(within(panel).getByRole('button', { name: 'Σίγουρα;' }));
+
+    await waitFor(() => expect(api.today).toHaveBeenCalledTimes(2));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('marks members already checked in today', async () => {
+    const user = userEvent.setup();
+    api.today.mockResolvedValue(busyToday);
+    render(<HomePage onLogout={() => {}} />);
+    await within(todayPanel()).findByText('1 παρουσία');
+
+    await user.type(searchInput(), 'γ');
+    expect(
+      await screen.findByRole('option', { name: /Γιώργος Παπαδόπουλος.*σήμερα 11:30/ }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: /Μαρία/ })).not.toHaveTextContent('σήμερα');
+
+    await user.keyboard('{Enter}');
+    expect(
+      await screen.findByText('Έχει ήδη καταχωρηθεί παρουσία σήμερα στις 11:30.'),
+    ).toBeInTheDocument();
+    // Staff can still check them in again (e.g. a second session)
+    expect(screen.getByRole('button', { name: 'Καταχώρηση παρουσίας' })).toBeEnabled();
   });
 });
