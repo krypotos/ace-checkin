@@ -9,6 +9,7 @@ interface Props {
 function loginErrorMessage(error: unknown): string {
   if (!(error instanceof ApiError)) return t.errors.generic;
   if (error.status === 401) return t.login.wrongPassword;
+  if (error.status === 429) return t.login.tooManyAttempts;
   if (error.status === 503) return t.login.notConfigured;
   if (error.status === 0) return t.errors.network;
   return t.errors.generic;

@@ -1,0 +1,5 @@
+# Build context is the repo root; only the web client sources are needed
+*
+!web-client/
+web-client/node_modules/
+web-client/dist/

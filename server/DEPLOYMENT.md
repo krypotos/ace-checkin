@@ -91,6 +91,14 @@ sed -i "s/CHANGE_ME_USE_STRONG_PASSWORD/$DB_PASS/" .env
 API_KEY=$(openssl rand -hex 32)
 sed -i "s/CHANGE_ME_GENERATE_SECURE_KEY/$API_KEY/" .env
 
+# Generate the secret that signs web client login cookies
+SESSION_SECRET=$(openssl rand -hex 32)
+sed -i "s/CHANGE_ME_GENERATE_SECURE_SECRET/$SESSION_SECRET/" .env
+
+# Set the front-desk password the club staff will type in the web app.
+# Pick something long: login attempts are rate limited, but it is one shared password.
+nano .env   # replace CHANGE_ME_FRONT_DESK_PASSWORD
+
 # Verify .env was created (save the API_KEY for mobile app config!)
 cat .env
 echo ""
@@ -135,10 +143,15 @@ openssl req -x509 -newkey rsa:4096 -nodes \
 The production Nginx configuration is pre-configured in `nginx/conf.d/production.conf` with:
 - HTTP to HTTPS redirect
 - SSL/TLS 1.2 and 1.3 support
-- Security headers
-- Proxy to FastAPI app
+- Security headers (`nginx/snippets/security-headers.conf`) and a Content-Security-Policy for the web app
+- The front-desk web app served at `/` (unknown paths fall back to `index.html`)
+- Proxy to FastAPI for `/api/`, `/health`, `/docs` and `/openapi.json`
+- Rate limit on `/api/auth/login`: 5 attempts per minute per IP (burst of 5), then HTTP 429
 
-The `docker-compose.prod.yml` automatically mounts this file. No manual editing required!
+The nginx image is built by `nginx/Dockerfile` with the repository root as build context: it builds
+`web-client/` with Node and copies the result into the image. No Node is needed on the server.
+
+The `docker-compose.prod.yml` automatically mounts the config and snippets. No manual editing required!
 
 If you need to customize, edit `nginx/conf.d/production.conf` before starting the containers.
 
@@ -271,6 +284,11 @@ curl https://acecheckin.com/health
 # Test API documentation
 # Visit: https://acecheckin.com/docs
 
+# Test the web app: open https://acecheckin.com in a browser and log in with WEB_PASSWORD
+# Login rate limit check (expect 401s, then 429)
+for i in $(seq 12); do curl -s -o /dev/null -w '%{http_code} ' -X POST https://acecheckin.com/api/auth/login \
+  -H "Content-Type: application/json" -d '{"password":"wrong"}'; done; echo
+
 # Create a test member
 curl -X POST https://acecheckin.com/api/members \
   -H "Content-Type: application/json" \
@@ -299,7 +317,8 @@ cd /opt/ace-checkin/server
 # Pull latest code
 git pull
 
-# Rebuild and restart (using production compose file)
+# Rebuild and restart (using production compose file).
+# This also rebuilds the web client into the nginx image.
 docker compose -f docker-compose.prod.yml build
 docker compose -f docker-compose.prod.yml up -d
 
